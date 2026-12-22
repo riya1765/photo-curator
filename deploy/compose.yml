@@ -1,0 +1,51 @@
+# Three programs: the app, its database, and Caddy, which gives the site a real https address
+# (phone cameras do not work without https). Values come from .env, written by setup.sh.
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: photos
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: photos
+    volumes: [db:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "photos"]
+      interval: 3s
+      retries: 20
+
+  load:                       # runs once: copies the results into the database
+    build: ..
+    image: photo-curator
+    command: ["python", "store.py", "load", "/data/output"]
+    environment: &database
+      DATABASE_URL: postgresql://photos:${DB_PASSWORD}@db/photos
+    volumes: ["${DATA}:/data:ro"]
+    depends_on:
+      db: {condition: service_healthy}
+
+  app:
+    build: ..
+    image: photo-curator
+    restart: unless-stopped
+    environment:
+      <<: *database
+      GUEST_CODE: ${GUEST_CODE}
+      TEAM_CODE: ${TEAM_CODE}
+      HTTPS_ONLY: "1"
+      PROXY: "*"
+    volumes: ["${DATA}:/data:ro", "${DATA}/models:/app/models:ro"]
+    depends_on:
+      load: {condition: service_completed_successfully}
+
+  web:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    command: ["caddy", "reverse-proxy", "--from", "${SITE}", "--to", "app:8200"]
+    volumes: [caddy:/data]
+    depends_on: [app]
+
+volumes:
+  db:
+  caddy:

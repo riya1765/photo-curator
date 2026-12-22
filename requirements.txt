@@ -1,0 +1,15 @@
+torch
+torchvision
+open_clip_torch
+opencv-python-headless
+numpy
+pillow
+pillow-heif
+rawpy
+exifread
+pytest
+fastapi
+uvicorn
+python-multipart
+httpx
+psycopg[binary,pool]

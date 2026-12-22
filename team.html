@@ -1,0 +1,132 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Event team</title>
+<meta name="viewport" content="width=device-width">
+<style>
+body{font:17px/1.5 system-ui;max-width:1100px;margin:0 auto;padding:20px 16px;color:#222;background:#fff}
+button,input,select{font:inherit;padding:9px 13px;margin:4px 6px 4px 0}button{cursor:pointer}
+.tabs button[aria-pressed=true]{background:#222;color:#fff}
+.faces{display:flex;flex-wrap:wrap;gap:10px}
+.faces button{padding:4px;margin:0;background:#fff;border:1px solid #bbb;font-size:14px}
+.faces img{width:104px;height:104px;object-fit:cover;display:block;background:#eee}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px}
+.grid img{width:100%;height:190px;object-fit:contain;background:#eee;display:block}.grid button{width:100%}
+.big{grid-template-columns:repeat(auto-fill,minmax(320px,1fr))}.big img{height:240px}.big p{margin:6px 0}input[type=number]{width:4.5em}
+#say{font-weight:600;min-height:1.6em}[hidden]{display:none!important}
+</style>
+<p><a href="/">Back to my own photos</a></p><h1>Event team</h1>
+<p>For the event team. Use it only for photos of this event.</p>
+<p><label>City <select id="city"><option value="">All cities</option></select></label></p>
+<div class="tabs"><button data-tab="upload">Upload a picture</button><button data-tab="pick">Pick a face</button><button data-tab="saved">Saved people</button><button data-tab="groups">Best group photos</button></div>
+<section id="upload"><p>Choose a clear picture or screenshot of the person. You can also paste a screenshot with Ctrl+V.</p>
+<input type="file" id="file" accept="image/*" aria-label="Picture"><div class="faces" id="found"></div></section>
+<section id="pick" hidden><p>Everyone with at least 3 photos, most photographed first.</p>
+<div class="faces" id="people"></div><button id="more">Show more</button></section>
+<section id="saved" hidden><div id="names"></div></section>
+<section id="groups" hidden>
+<p>Level camera, group in the centre, good picture quality, people standing in order.</p>
+<p><label>How many <input id="gcount" type="number" min="1" max="50" value="5"></label>
+<label>At least <input id="gpeople" type="number" min="3" max="25" value="4"> people</label>
+<label>Camera <select id="gcamera"><option value="">Any, DSLR and iPhone first</option><option value="dslr,iphone">Only DSLR and iPhone</option><option value="dslr">Only DSLR</option></select></label>
+<label><input id="gweak" type="checkbox"> Also show photos with one small problem</label>
+<button id="gfolder">Create folder with these photos</button></p><div class="grid big" id="glist"></div></section>
+<p id="say" role="status"></p>
+<section id="result" hidden>
+<p><input id="name" placeholder="Name, e.g. Asha Rao" aria-label="Name"><button id="save">Save this person</button><button id="folder">Create folder with these photos</button></p>
+<h2 id="t1"></h2><div class="grid" id="mine"></div>
+<h2 id="t2"></h2><div class="grid" id="maybe"></div></section>
+<script>
+const $ = id => document.getElementById(id), say = t => $("say").textContent = t;
+let visit, start = 0, last;
+async function call(url, body, raw) {
+  const r = await fetch(url, body ? {method: "POST", body: raw ? body : JSON.stringify(body),
+                                     headers: raw ? {} : {"Content-Type": "application/json"}} : {});
+  const d = await r.json();
+  if (!r.ok) throw new Error(typeof d.detail === "string" ? d.detail : "Something went wrong");
+  return d;
+}
+const run = async job => { try { await job(); } catch (e) { say(e.message + "."); } };
+function faceButton(src, words, pick) {
+  const b = document.createElement("button"), i = new Image();
+  i.src = src; i.alt = words || "Face"; i.loading = "lazy"; b.append(i, words || "");
+  b.onclick = () => search(pick); return b;
+}
+const search = (pick, name = "") => run(async () => {
+  last = [pick, name]; say("Searching...");
+  const d = await call("/api/team/search", {...pick, city: $("city").value}); $("name").value = name; show(d);
+  $("result").scrollIntoView({behavior: "smooth"});
+});
+function open(tab) {
+  for (const b of document.querySelectorAll(".tabs button")) b.setAttribute("aria-pressed", b.dataset.tab === tab);
+  for (const id of ["upload", "pick", "saved", "groups"]) $(id).hidden = id !== tab;
+  if (tab === "pick" && !start) more();
+  if (tab === "saved") run(names);
+  $("result").hidden = tab === "groups" || !visit; say("");
+  if (tab === "groups") run(groupPhotos);
+}
+for (const b of document.querySelectorAll(".tabs button")) b.onclick = () => open(b.dataset.tab);
+const send = file => run(async () => {
+  const form = new FormData(); form.append("picture", file); $("found").replaceChildren(); say("Looking for faces...");
+  const d = await call("/api/team/upload", form, true);
+  const pick = n => ({kind: "upload", id: "last", face: n});
+  if (d.faces.length === 1) return search(pick(0));
+  $("found").replaceChildren(...d.faces.map((src, n) => faceButton(src, "", pick(n))));
+  say("Several faces found. Click the person you want.");
+});
+$("file").onchange = e => e.target.files[0] && send(e.target.files[0]);
+document.onpaste = e => { const f = [...e.clipboardData.files].find(f => f.type.startsWith("image/")); if (f) { open("upload"); send(f); } };
+const more = () => run(async () => {
+  const d = await call(`/api/team/people?start=${start}&city=${encodeURIComponent($("city").value)}`); start += d.people.length;
+  $("people").append(...d.people.map(p => faceButton("/api/team/face/" + p.face, p.photos + " photos", {kind: "group", id: String(p.id)})));
+  $("more").hidden = start >= d.total;
+});
+$("more").onclick = more;
+$("city").onchange = () => {            // same person again, in the new city
+  start = 0; $("people").replaceChildren(); if (!$("pick").hidden) more();
+  if (!$("groups").hidden) return run(groupPhotos);
+  if (last) search(...last);
+};
+run(async () => $("city").append(...(await call("/api/team/cities")).map(c => new Option(c, c))));
+async function names() {
+  const list = await call("/api/team/names");
+  $("names").replaceChildren(...list.map(n => {
+    const row = document.createElement("div"), go = document.createElement("button"), del = document.createElement("button");
+    go.textContent = n; go.onclick = () => search({kind: "name", id: n}, n);
+    del.textContent = "Forget"; del.onclick = () => run(async () => { await call("/api/team/forget", {visit: "", name: n}); await names(); });
+    row.append(go, del); return row;
+  }));
+  if (!list.length) $("names").textContent = "Nobody saved yet. Search for someone, type the name and click Save this person.";
+}
+function show(d) {
+  visit = d.visit || visit; $("result").hidden = false;
+  say(d.mine.length ? "Click a photo for the large version." : "No sure match. Check the list below, or try another picture.");
+  $("t1").textContent = `Photos of this person (${d.mine.length})`;
+  $("t2").textContent = d.maybe.length ? `Might be this person (${d.maybe.length})` : "";
+  $("mine").replaceChildren(...d.mine.map(n => card(n, "Not this person", "no")));
+  $("maybe").replaceChildren(...d.maybe.map(n => card(n, "Yes, add", "yes")));
+}
+function card(n, words, answer) {
+  const box = document.createElement("div"), a = document.createElement("a"), i = new Image(), b = document.createElement("button");
+  i.src = `/photo/${visit}/${n}`; i.loading = "lazy"; i.alt = "Event photo"; a.href = i.src + "?size=large"; a.target = "_blank"; a.append(i);
+  b.textContent = words; b.onclick = () => run(async () => show(await call(`/api/answer/${visit}/${n}/${answer}`, {})));
+  box.append(a, b); return box;
+}
+$("save").onclick = () => run(async () => { const d = await call("/api/team/save", {visit, name: $("name").value}); say(`Saved. Next time, open "Saved people" and click ${d.name}.`); });
+$("folder").onclick = () => run(async () => { const d = await call("/api/team/folder", {visit, name: $("name").value}); say(`${d.copied} photos copied to ${d.folder}`); });
+let unwanted = [], shown = [];
+async function groupPhotos() {
+  say("Choosing...");
+  const q = new URLSearchParams({count: $("gcount").value || 5, people: $("gpeople").value || 4, camera: $("gcamera").value, city: $("city").value, weak: $("gweak").checked});
+  unwanted.forEach(f => q.append("skip", f));
+  const list = await call("/api/team/groups?" + q); shown = list.map(r => r.file);
+  $("glist").replaceChildren(...list.map((r, n) => {
+    const box = document.createElement("div"), a = document.createElement("a"), i = new Image(), p = document.createElement("p"), b = document.createElement("button");
+    i.src = "/api/team/group-photo?file=" + encodeURIComponent(r.file); i.alt = "Group photo"; a.href = i.src + "&size=large"; a.target = "_blank"; a.append(i);
+    p.textContent = `${n + 1}. ${r.people} people, ${r.city}. ` + ([...r.problems, ...r.notes, ...(r.again ? ["another shot of the same people"] : [])].join(", ") || "No problems found");
+    b.textContent = "Not this one, show another"; b.onclick = () => { unwanted.push(r.file); run(groupPhotos); };
+    box.append(a, p, b); return box;
+  }));
+  say(!list.length ? "No good group photos fit. Try fewer people or another city." : list.length < q.get("count") ? `Only ${list.length} good photos fit, so weaker ones were left out.` : "");
+}
+for (const id of ["gcount", "gpeople", "gcamera", "gweak"]) $(id).onchange = () => run(groupPhotos);
+$("gfolder").onclick = () => run(async () => { const d = await call("/api/team/group-folder", {files: shown}); say(`${d.copied} photos copied to ${d.folder}`); });
+open("upload");
+</script></html>

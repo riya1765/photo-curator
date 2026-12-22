@@ -1,0 +1,14 @@
+photos/
+output/
+.venv/
+__pycache__/
+.pytest_cache/
+labels.csv
+results.zip
+photo-curator*.zip
+check.csv
+albums/
+models/
+events/
+web/
+.env

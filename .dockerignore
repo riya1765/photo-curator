@@ -1,0 +1,7 @@
+*
+!curator
+!*.py
+!guest.html
+!team.html
+!requirements-server.txt
+**/__pycache__

@@ -1,0 +1,114 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Find my photos</title>
+<meta name="viewport" content="width=device-width">
+<style>
+body{font:17px/1.5 system-ui;max-width:900px;margin:0 auto;padding:20px 16px;color:#222;background:#fff}
+select,button{font:inherit;padding:10px 14px;margin:4px 6px 4px 0}button{cursor:pointer}
+video{width:100%;max-width:420px;display:block;background:#eee;margin:10px 0;transform:scaleX(-1)}
+#say{font-size:20px;font-weight:600;min-height:1.6em}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px}
+.grid button{width:100%;margin:4px 0}.grid img{width:100%;height:190px;object-fit:contain;background:#eee}
+[hidden]{display:none!important}
+</style>
+<h1>Find my photos</h1>
+<p id="choice" hidden><b>My own photos</b> (this page) or <a href="/team">find another person or the best group photos</a> (event team)</p>
+<section id="ask">
+<p>Tell us where you were. It helps us find you faster.</p>
+<select id="city" aria-label="City"></select><select id="event" aria-label="Event"></select>
+<p><label><input type="checkbox" id="agree"> I agree to a face scan of myself, used only to find my
+photos from these events. My selfie is deleted right after the search.</label></p>
+<button id="open">Open camera</button></section>
+<section id="scan" hidden><video id="cam" autoplay playsinline muted></video>
+<button id="shoot">Take picture</button></section>
+<p id="say" role="status"></p>
+<section id="result" hidden><h2 id="t1"></h2><div class="grid" id="mine"></div>
+<h2 id="t3"></h2><p id="help">Tap "That's me" on your photos. Each tap helps find more of you.</p>
+<div class="grid" id="maybe"></div>
+<h2 id="t2"></h2><div class="grid" id="venue"></div>
+<p><button id="finish">Finish and close my photos</button></p></section>
+<script>
+const $ = id => document.getElementById(id);
+let ticket, stream, shots = [], visit;
+const say = t => $("say").textContent = t;
+const fill = (s, head, list) => s.replaceChildren(new Option(head, ""), ...list.map(x => new Option(x, x)));
+function events() {
+  const c = $("city").value;
+  fill($("event"), "I'm not sure which event", [...new Set(ticket.places.filter(p => p[0] === c && p[1] !== "Unsorted").map(p => p[1]))]);
+}
+async function start() {
+  const r = await fetch("/api/start"); ticket = await r.json();
+}
+start().then(() => { fill($("city"), "Choose the city", [...new Set(ticket.places.map(p => p[0]))]); events(); });
+fetch("/api/team").then(r => r.json()).then(d => $("choice").hidden = !d.team);
+$("city").onchange = events;
+function stop() { if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; }
+$("open").onclick = async () => {
+  if (!$("agree").checked) return say("Please tick the box to agree first.");
+  if (!navigator.mediaDevices) return say("The camera needs a secure (https) link or this computer.");
+  try { stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: "user", width: {ideal: 1280}}}); }
+  catch { return say("The camera could not be opened. Please allow it in the browser."); }
+  await start(); shots = []; $("cam").srcObject = stream;
+  $("ask").hidden = true; $("scan").hidden = false; say(steps()[0]);
+};
+function steps() {
+  // The preview is a mirror, so picture-right appears on the left of the screen
+  const [a, b] = ticket.direction > 0 ? ["←", "→"] : ["→", "←"];
+  return ["1 of 4: look straight at the camera.", `2 of 4: turn your head a little this way  ${a}`,
+          `3 of 4: now a little the other way  ${b}`, "4 of 4: look straight again and lift your chin a little."];
+}
+const snap = () => new Promise(ok => {
+  const v = $("cam"), c = document.createElement("canvas");
+  c.width = v.videoWidth; c.height = v.videoHeight;
+  c.getContext("2d").drawImage(v, 0, 0); c.toBlob(ok, "image/jpeg", 0.92);
+});
+$("shoot").onclick = async () => {
+  if (!$("cam").videoWidth) return;
+  shots.push(await snap());
+  if (shots.length < 4) return say(steps()[shots.length]);
+  $("shoot").disabled = true;
+  const form = new FormData();
+  for (const [k, v] of Object.entries({token: ticket.token, consent: "yes", city: $("city").value, event: $("event").value})) form.append(k, v);
+  shots.forEach((s, i) => form.append("frames", s, i + ".jpg"));
+  shots = []; stop(); say("Searching...");
+  try {
+    const r = await fetch("/api/find", {method: "POST", body: form}), d = await r.json();
+    if (!r.ok) throw new Error(typeof d.detail === "string" ? d.detail : "Something went wrong");
+    show(d);
+  } catch (e) { $("ask").hidden = false; say(e.message + "."); }
+  $("scan").hidden = true; $("shoot").disabled = false;
+};
+function show(d) {
+  visit = d.visit || visit;
+  if (!d.mine.length && !d.maybe.length) { $("ask").hidden = false; return say("No photos found. Try another city, or better light."); }
+  say("Click a photo to open the large version. This page closes itself in 30 minutes.");
+  $("t1").textContent = `Photos of you (${d.mine.length})`;
+  $("t3").textContent = d.maybe.length ? `Might be you (${d.maybe.length}), photos taken around the same time come first` : "";
+  $("help").hidden = !d.maybe.length;
+  $("t2").textContent = d.venue.length ? "The venue" : "";
+  $("mine").replaceChildren(...d.mine.map(n => card(n, "Not me", "no")));
+  $("maybe").replaceChildren(...d.maybe.map(n => card(n, "That's me", "yes")));
+  $("venue").replaceChildren(...d.venue.map(n => card(n)));
+  $("result").hidden = false;
+}
+const cards = {};  // reused, so photos do not load again after every tap
+function card(n, words, answer) {
+  const key = visit + n + (answer || "");
+  if (cards[key]) return cards[key];
+  const box = document.createElement("div"), a = document.createElement("a"), img = new Image();
+  const url = `/photo/${visit}/${n}`;
+  a.href = url + "?size=large"; a.target = "_blank";
+  img.src = url; img.loading = "lazy"; img.alt = "Event photo";
+  a.append(img); box.append(a);
+  if (words) {
+    const b = document.createElement("button"); b.textContent = words;
+    b.onclick = async () => {
+      b.disabled = true;
+      const r = await fetch(`/api/answer/${visit}/${n}/${answer}`, {method: "POST"});
+      b.disabled = false;
+      if (r.ok) show(await r.json()); else say("This page has expired. Please scan again.");
+    };
+    box.append(b);
+  }
+  return cards[key] = box;
+}
+$("finish").onclick = async () => { await fetch("/api/finish/" + visit, {method: "POST"}); location.reload(); };
+</script></html>

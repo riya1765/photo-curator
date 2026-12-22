@@ -1,0 +1,11 @@
+exifread
+fastapi
+numpy
+opencv-python-headless
+pillow
+pillow-heif
+psycopg[binary,pool]
+pydantic
+python-multipart
+rawpy
+uvicorn

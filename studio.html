@@ -1,0 +1,96 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Label studio</title>
+<meta name="viewport" content="width=device-width">
+<style>
+body{font:16px system-ui;margin:0;color:#222;background:#fff}
+header{position:sticky;top:0;background:#fff;border-bottom:1px solid #ccc;padding:12px 16px;z-index:1}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0}
+input,select,button{font:inherit;padding:8px 10px}
+button{cursor:pointer}
+#text{flex:1;min-width:220px}
+#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px;padding:16px}
+figure{margin:0}
+figure img{width:100%;height:190px;object-fit:contain;background:#eee;display:block}
+figure.yes img{outline:4px solid #1a7f37}figure.no img{opacity:.35}
+figcaption{font-size:13px;margin:4px 0;overflow-wrap:anywhere}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+#msg{min-height:1.4em}
+</style>
+<header>
+<div class="row"><input id="name" placeholder="New label, e.g. Candid" aria-label="New label name">
+<input id="text" placeholder="Describe it in English, e.g. one person smiling and posing for the camera" aria-label="Description">
+<button id="add">Add or update label</button></div>
+<div class="row"><select id="label" aria-label="Label"></select><select id="city" aria-label="City"></select>
+<select id="event" aria-label="Event"></select>
+<select id="view" aria-label="View"><option value="suggest">Suggestions</option>
+<option value="approved">In this folder</option><option value="all">All photos</option></select>
+<button id="refresh">Learn and refresh</button><button id="export">Create folders</button></div>
+<div id="msg" role="status"></div></header>
+<div id="grid"></div>
+<script>
+const $ = id => document.getElementById(id);
+let info = {places: [], labels: {}};
+async function call(url, body) {
+  const r = await fetch(url, body ? {method: "POST", headers: {"Content-Type": "application/json"},
+                                     body: JSON.stringify(body)} : {});
+  const data = await r.json();
+  if (!r.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Something went wrong");
+  return data;
+}
+function fill(select, first, values, names) {
+  const old = select.value;
+  select.replaceChildren(new Option(first, ""), ...values.map((v, i) => new Option(names ? names[i] : v, v)));
+  if (values.includes(old)) select.value = old;
+}
+function events() {
+  const city = $("city").value;
+  fill($("event"), "All events", [...new Set(info.places.filter(p => !city || p[0] === city).map(p => p[1]))].sort());
+}
+async function loadInfo() {
+  info = await call("/api/info");
+  const n = Object.keys(info.labels);
+  fill($("label"), "Choose a label", n, n.map(x => `${x} (${info.labels[x].yes})`));
+  fill($("city"), "All cities", [...new Set(info.places.map(p => p[0]))].sort());
+  events();
+}
+async function show() {
+  const q = new URLSearchParams({label: $("label").value, city: $("city").value,
+                                 event: $("event").value, view: $("view").value});
+  const data = await call("/api/photos?" + q);
+  $("msg").textContent = `${data.total} photos, showing the first ${data.photos.length}`;
+  $("grid").replaceChildren(...data.photos.map(card));
+}
+function card(p) {
+  const f = document.createElement("figure"), img = new Image(), cap = document.createElement("figcaption");
+  img.src = `/thumbs/${p.key}.jpg`; img.alt = p.file; img.loading = "lazy";
+  cap.textContent = `${p.place}: ${p.file.split("/").pop()}`;
+  f.className = p.answer; f.append(img, cap);
+  if ($("label").value) {
+    const pair = document.createElement("div"); pair.className = "pair";
+    for (const [answer, words] of [["yes", "Yes, add"], ["no", "No"]]) {
+      const b = document.createElement("button"); b.textContent = words;
+      b.onclick = () => run(async () => {
+        const next = f.className === answer ? "clear" : answer;  // click again to undo
+        await call("/api/mark", {label: $("label").value, file: p.file, answer: next});
+        f.className = next === "clear" ? "" : next;
+        await loadInfo();
+      });
+      pair.append(b);
+    }
+    f.append(pair);
+  }
+  return f;
+}
+const run = async job => { try { await job(); } catch (e) { $("msg").textContent = e.message; } };
+$("add").onclick = () => run(async () => {
+  const made = await call("/api/label", {name: $("name").value, text: $("text").value});
+  await loadInfo(); $("label").value = made.name; $("view").value = "suggest"; await show();
+});
+$("export").onclick = () => run(async () => {
+  const r = await call("/api/export", {});
+  $("msg").textContent = `${r.copied} photos copied to ${r.folder}` + (r.missing ? `, ${r.missing} originals not found` : "");
+});
+$("refresh").onclick = () => run(async () => { await show(); scrollTo(0, 0); });
+$("city").onchange = () => { events(); run(show); };
+for (const id of ["label", "event", "view"]) $(id).onchange = () => run(show);
+run(async () => { await loadInfo(); await show(); });
+</script></html>
